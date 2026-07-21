@@ -1,0 +1,140 @@
+"""
+FastAPI-based MCP-style tool server.
+
+Exposes two conventions borrowed from the Model Context Protocol:
+  - GET  /tools            -> discover available tools + their JSON-schema args
+  - POST /tools/{name}/call -> invoke a tool by name with arguments
+
+This keeps the transport simple (plain HTTP/JSON) while mirroring MCP's
+"discover, then call" tool pattern, so the agent never hardcodes tool logic -
+it only knows how to talk to this server. Swap this for the official `mcp`
+SDK's stdio/SSE server if you need strict protocol compliance.
+"""
+import traceback
+from typing import Any, Callable
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from tools import weather, browser, calendar_tool, email_tool
+
+app = FastAPI(title="Personal Task Automation - MCP Tool Server")
+
+
+class ToolCallRequest(BaseModel):
+    arguments: dict[str, Any] = {}
+
+
+# --- Tool registry ---------------------------------------------------------
+# Each entry: name -> (callable, JSON schema for arguments, description)
+TOOL_REGISTRY: dict[str, dict[str, Any]] = {
+    "get_weather": {
+        "fn": weather.get_weather,
+        "description": "Get current weather and today's forecast for a location.",
+        "parameters": {
+            "type": "object",
+            "properties": {"location": {"type": "string", "description": "City name, e.g. 'Long Beach, CA'"}},
+            "required": ["location"],
+        },
+    },
+    "browse_page": {
+        "fn": browser.browse_page,
+        "description": "Open a URL in a real browser and return its title and visible text.",
+        "parameters": {
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"],
+        },
+    },
+    "search_web": {
+        "fn": browser.search_web,
+        "description": "Search the web and return a list of result titles + URLs.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "num_results": {"type": "integer", "default": 5},
+            },
+            "required": ["query"],
+        },
+    },
+    "list_upcoming_events": {
+        "fn": calendar_tool.list_upcoming_events,
+        "description": "List the user's upcoming Google Calendar events.",
+        "parameters": {
+            "type": "object",
+            "properties": {"max_results": {"type": "integer", "default": 10}},
+            "required": [],
+        },
+    },
+    "create_event": {
+        "fn": calendar_tool.create_event,
+        "description": "Create a new Google Calendar event.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string"},
+                "start_iso": {"type": "string", "description": "ISO 8601 datetime, e.g. 2026-07-21T15:00:00-07:00"},
+                "end_iso": {"type": "string"},
+                "description": {"type": "string", "default": ""},
+                "attendees": {"type": "array", "items": {"type": "string"}, "default": []},
+            },
+            "required": ["summary", "start_iso", "end_iso"],
+        },
+    },
+    "list_recent_emails": {
+        "fn": email_tool.list_recent_emails,
+        "description": "List recent Gmail messages, defaults to unread.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "max_results": {"type": "integer", "default": 10},
+                "query": {"type": "string", "default": "is:unread"},
+            },
+            "required": [],
+        },
+    },
+    "send_email": {
+        "fn": email_tool.send_email,
+        "description": "Send an email via Gmail.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "to": {"type": "string"},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+            },
+            "required": ["to", "subject", "body"],
+        },
+    },
+}
+
+
+@app.get("/tools")
+def list_tools():
+    return {
+        "tools": [
+            {"name": name, "description": t["description"], "parameters": t["parameters"]}
+            for name, t in TOOL_REGISTRY.items()
+        ]
+    }
+
+
+@app.post("/tools/{name}/call")
+def call_tool(name: str, req: ToolCallRequest):
+    if name not in TOOL_REGISTRY:
+        return {"error": f"Unknown tool '{name}'."}
+
+    fn: Callable = TOOL_REGISTRY[name]["fn"]
+    try:
+        result = fn(**req.arguments)
+        return {"result": result}
+    except TypeError as e:
+        return {"error": f"Bad arguments for '{name}': {e}"}
+    except Exception as e:
+        return {"error": f"Tool '{name}' failed: {e}", "trace": traceback.format_exc(limit=2)}
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}

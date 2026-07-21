@@ -1,0 +1,120 @@
+# AI Agent for Personal Task Automation
+
+An AI agent that automates daily tasks - managing email, scheduling calendar
+events, checking weather, and browsing websites - through natural language
+commands. Built with Python, FastAPI, an MCP-style tool server, OpenAI
+function calling, and Playwright for browser automation.
+
+## Architecture
+
+```
+you type a request
+        |
+        v
+   main.py (CLI)
+        |
+        v
+    agent.py  <-- OpenAI function-calling loop, retries, multi-step planning
+        |
+        | HTTP (discover tools, call tools)
+        v
+  mcp_server.py  <-- FastAPI server: GET /tools, POST /tools/{name}/call
+        |
+        v
+   tools/*.py  <-- weather, browser, calendar_tool, email_tool
+```
+
+The agent never hardcodes what tools exist - on startup it calls `GET /tools`
+on the MCP server to discover them, converts the schemas into OpenAI's
+function-calling format, and dispatches every tool call back through
+`POST /tools/{name}/call`. This means adding a new capability is just adding
+one entry to `TOOL_REGISTRY` in `mcp_server.py`, no changes to the agent
+itself.
+
+Errors from a tool (bad arguments, network failure, expired auth) are
+returned as structured JSON so the model can see what went wrong and either
+retry with corrected arguments or explain the problem to you. Network-level
+failures are additionally retried automatically with exponential backoff
+(see `tenacity` usage in `agent.py`).
+
+## Setup
+
+1. **Install dependencies**
+   ```bash
+   pip install -r requirements.txt
+   playwright install chromium
+   ```
+
+2. **Configure environment**
+   ```bash
+   cp .env.example .env
+   # then edit .env and add your OPENAI_API_KEY
+   ```
+
+3. **Google OAuth (for calendar + email tools)**
+   - Go to the [Google Cloud Console](https://console.cloud.google.com/), create a project.
+   - Enable the **Google Calendar API** and **Gmail API**.
+   - Create OAuth 2.0 credentials (type: Desktop app), download as `credentials.json`,
+     place it in the project root.
+   - The first time you use a calendar/email tool, a browser window will open
+     for you to grant consent; after that a `token.json` is cached locally.
+   - Skip this step if you only want the weather/browser tools - just don't
+     call the calendar/email tools.
+
+## Running it
+
+Start the tool server (terminal 1):
+```bash
+uvicorn mcp_server:app --reload
+```
+
+Then, in a second terminal, either interface works against it:
+
+**CLI:**
+```bash
+python main.py
+```
+
+**Web UI:**
+```bash
+uvicorn web_app:app --reload --port 8001
+```
+Open http://localhost:8001 - a chat page where each agent reply shows which
+tools it called (e.g. `get_weather`, `send_email`) as small chips above the
+response, so you can see what the agent actually did, not just what it says.
+
+Either way, try things like:
+```
+what's the weather in Long Beach today?
+check my calendar for tomorrow and email me a summary at me@example.com
+look up the top news story about AI agents and summarize it
+```
+
+Conversation history in the web UI lives in the browser tab's memory - it
+resets on page refresh. If you want it to persist across reloads, the
+simplest addition is to keep `history` in a server-side dict keyed by a
+session id instead of round-tripping it from the client on every request.
+
+## Extending
+
+- **New tool**: write a function in `tools/`, register it in
+  `TOOL_REGISTRY` in `mcp_server.py` with a JSON-schema description of its
+  arguments. The agent picks it up automatically on next startup.
+- **Strict MCP protocol**: this project uses a lightweight HTTP
+  "discover + call" convention inspired by MCP for simplicity. If you need
+  full protocol compliance (stdio/SSE transport, resources, prompts), swap
+  `mcp_server.py` for the official [`mcp` Python SDK](https://github.com/modelcontextprotocol/python-sdk)
+  and adjust `agent.py`'s `_discover_tools`/`_call_tool` to use an MCP client
+  instead of raw HTTP.
+- **Different LLM**: `agent.py` only touches OpenAI's chat completions API
+  in `_discover_tools`'s caller and `run()` - swap in another provider's
+  function-calling API there.
+
+## Security notes
+
+- `token.json` and `credentials.json` grant access to your real calendar and
+  email - keep them out of version control (already covered by the
+  `.gitignore` below) and never commit them.
+- `send_email` sends real email immediately with no confirmation step. If
+  you want a safety net, change it to create a Gmail draft
+  (`users().drafts().create`) instead of sending, and review before sending manually.
