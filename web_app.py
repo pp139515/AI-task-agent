@@ -13,7 +13,7 @@ Then open http://localhost:8001
 """
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -32,6 +32,12 @@ class ChatRequest(BaseModel):
     history: list[dict] = []
 
 
+class ConfirmRequest(BaseModel):
+    history: list[dict]
+    tool_call_id: str
+    approved: bool
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     return (STATIC_DIR / "chat.html").read_text()
@@ -39,8 +45,20 @@ def index():
 
 @app.post("/chat", dependencies=[Depends(security.require_json)])
 def chat(req: ChatRequest):
-    reply, history, tool_calls_used = agent.run(req.message, req.history or None)
-    return {"reply": reply, "history": history, "tool_calls_used": tool_calls_used}
+    return _response(*agent.run(req.message, req.history or None))
+
+
+@app.post("/chat/confirm", dependencies=[Depends(security.require_json)])
+def confirm(req: ConfirmRequest):
+    """Continues a chat that stopped to ask the user to approve a tool call."""
+    try:
+        return _response(*agent.resume(req.history, req.tool_call_id, req.approved))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+def _response(reply, history, tool_calls_used, pending):
+    return {"reply": reply, "history": history, "tool_calls_used": tool_calls_used, "pending": pending}
 
 
 @app.get("/health")
