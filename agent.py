@@ -8,11 +8,14 @@ message, runs a loop: ask the model -> execute any requested tool calls
 model produces a final text answer or a step limit is hit. This is what lets
 it complete multi-step tasks (e.g. "check the weather, then email me a
 summary") automatically.
+
+Tools that need the user's approval, like send_email, pause the loop until the
+user answers. See run() and resume().
 """
 import json
 
 import requests
-from openai import OpenAI
+from openai import OpenAI, OpenAIError
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 
 import config
@@ -35,7 +38,10 @@ class Agent:
             "their Gmail. Break multi-step requests into individual tool calls, and use the "
             "results of one tool call to inform the next. If a tool call fails, read the "
             "error and either retry with corrected arguments or explain the problem to the user. "
-            "Ask for clarification only when a request is genuinely ambiguous (e.g. missing a date)."
+            "Ask for clarification only when a request is genuinely ambiguous (e.g. missing a date). "
+            "Some tools, such as send_email, show the user the exact arguments and ask for approval "
+            "before they run, so call them directly instead of asking for permission first. If the "
+            "user declines, do not call the tool again unless they ask you to."
         )
 
     def _discover_tools(self) -> list[dict]:
@@ -43,6 +49,10 @@ class Agent:
         resp.raise_for_status()
         tools = resp.json()["tools"]
         self.read_only_tools = {t["name"] for t in tools if t.get("read_only")}
+        # Anything not listed here needs approval, including tools the model makes up.
+        self.no_confirmation_tools = {
+            t["name"] for t in tools if not t.get("needs_confirmation", not t.get("read_only", False))
+        }
         return [
             {
                 "type": "function",
@@ -93,35 +103,72 @@ class Agent:
             return payload
         return payload
 
-    def run(self, user_message: str, history: list[dict] | None = None) -> tuple[str, list[dict], list[dict]]:
+    def run(self, user_message: str, history: list[dict] | None = None) -> tuple[str, list[dict], list[dict], dict | None]:
         """Runs the agent loop for one user turn.
 
-        Returns (final_text, updated_history, tool_calls_used), where
+        Returns (final_text, updated_history, tool_calls_used, pending), where
         tool_calls_used is a list of {"name": ..., "ok": bool} describing
         every tool invocation made while producing this reply, in order.
+
+        If the model wants to use a tool that needs the user's approval, the
+        loop stops before running it and pending is {"id", "name", "arguments"}.
+        Show it to the user and pass their answer to resume(). Calling run()
+        again instead leaves the tool unused.
         """
         messages = history[:] if history else [{"role": "system", "content": self.system_prompt}]
+        for call in self._unanswered_calls(messages):
+            messages.append(self._tool_message(
+                call["id"], {"error": "Not run: the user sent a new message instead of approving this."}
+            ))
         messages.append({"role": "user", "content": user_message})
+        return self._loop(messages)
+
+    def resume(self, history: list[dict], tool_call_id: str, approved: bool) -> tuple[str, list[dict], list[dict], dict | None]:
+        """Continues after run() or resume() returned a pending tool call.
+
+        The answer covers only the call with this id. Returns the same as run().
+        """
+        if tool_call_id not in {call["id"] for call in self._unanswered_calls(history)}:
+            raise ValueError("That request is not waiting for approval.")
+        return self._loop(history[:], decision=(tool_call_id, approved))
+
+    @staticmethod
+    def _unanswered_calls(messages: list[dict]) -> list[dict]:
+        """Tool calls in the latest assistant message that have no result yet."""
+        answered = set()
+        for message in reversed(messages):
+            if message["role"] != "tool":
+                return [c for c in message.get("tool_calls") or [] if c["id"] not in answered]
+            answered.add(message["tool_call_id"])
+        return []
+
+    @staticmethod
+    def _tool_message(tool_call_id: str, result: dict) -> dict:
+        return {"role": "tool", "tool_call_id": tool_call_id, "content": json.dumps(result)}
+
+    def _loop(self, messages: list[dict], decision: tuple[str, bool] | None = None) -> tuple[str, list[dict], list[dict], dict | None]:
         tool_calls_used: list[dict] = []
 
         for _ in range(MAX_STEPS):
-            completion = self.client.chat.completions.create(
-                model=config.OPENAI_MODEL,
-                messages=messages,
-                tools=self.tools_schema,
-            )
-            choice = completion.choices[0]
-            messages.append(choice.message.model_dump(exclude_none=True))
-
-            if not choice.message.tool_calls:
-                return choice.message.content or "", messages, tool_calls_used
-
-            for tool_call in choice.message.tool_calls:
-                name = tool_call.function.name
+            for call in self._unanswered_calls(messages):
+                name = call["function"]["name"]
                 try:
-                    arguments = json.loads(tool_call.function.arguments or "{}")
-                except json.JSONDecodeError:
-                    arguments = {}
+                    arguments = json.loads(call["function"]["arguments"] or "{}")
+                    if not isinstance(arguments, dict):
+                        raise ValueError
+                except ValueError:
+                    messages.append(self._tool_message(call["id"], {"error": "Arguments must be a JSON object."}))
+                    tool_calls_used.append({"name": name, "ok": False})
+                    continue
+
+                # Enforced here rather than left to the model, which can be misled by
+                # instructions hidden in a web page or email it has read.
+                if name not in self.no_confirmation_tools:
+                    if decision is None or decision[0] != call["id"]:
+                        return "", messages, tool_calls_used, {"id": call["id"], "name": name, "arguments": arguments}
+                    if not decision[1]:
+                        messages.append(self._tool_message(call["id"], {"error": "Not run: the user declined this."}))
+                        continue
 
                 try:
                     result = self._call_tool(name, arguments)
@@ -129,15 +176,30 @@ class Agent:
                     result = {"error": str(e)}
 
                 tool_calls_used.append({"name": name, "ok": "error" not in result})
+                messages.append(self._tool_message(call["id"], result))
 
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tool_call.id,
-                    "content": json.dumps(result),
-                })
+            try:
+                completion = self.client.chat.completions.create(
+                    model=config.OPENAI_MODEL,
+                    messages=messages,
+                    tools=self.tools_schema,
+                )
+            except OpenAIError as e:
+                # Return the history rather than raising, so a tool that already ran
+                # (such as an email that was sent) isn't forgotten.
+                return f"The AI model request failed: {e}", messages, tool_calls_used, None
 
+            message = completion.choices[0].message
+            messages.append(message.model_dump(exclude_none=True))
+            if not message.tool_calls:
+                return message.content or "", messages, tool_calls_used, None
+
+        # Leave no call without a result: the model API rejects such a history.
+        for call in self._unanswered_calls(messages):
+            messages.append(self._tool_message(call["id"], {"error": "Not run: step limit reached."}))
         return (
             "I stopped after several steps without finishing - could you narrow down the request?",
             messages,
             tool_calls_used,
+            None,
         )

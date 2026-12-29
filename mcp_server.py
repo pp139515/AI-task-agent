@@ -31,6 +31,8 @@ class ToolCallRequest(BaseModel):
 # Each entry: name -> callable, description, JSON schema for arguments.
 # "read_only": True marks tools the agent may safely retry. Leave it out for
 # anything with side effects, so a slow call is never repeated.
+# "needs_confirmation": whether the agent must get the user's approval before
+# each call. Defaults to True for every tool that isn't read-only.
 TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     "get_weather": {
         "fn": weather.get_weather,
@@ -77,6 +79,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "create_event": {
         "fn": calendar_tool.create_event,
+        "needs_confirmation": False,
         "description": "Create a new Google Calendar event.",
         "parameters": {
             "type": "object",
@@ -105,6 +108,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "send_email": {
         "fn": email_tool.send_email,
+        "needs_confirmation": True,
         "description": "Send an email via Gmail.",
         "parameters": {
             "type": "object",
@@ -128,6 +132,7 @@ def list_tools():
                 "description": t["description"],
                 "parameters": t["parameters"],
                 "read_only": t.get("read_only", False),
+                "needs_confirmation": t.get("needs_confirmation", not t.get("read_only", False)),
             }
             for name, t in TOOL_REGISTRY.items()
         ]

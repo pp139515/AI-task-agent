@@ -102,7 +102,9 @@ session id instead of round-tripping it from the client on every request.
 - **New tool**: write a function in `tools/`, register it in
   `TOOL_REGISTRY` in `mcp_server.py` with a JSON-schema description of its
   arguments. The agent picks it up automatically on next startup. Add
-  `"read_only": True` only if calling it twice is harmless.
+  `"read_only": True` only if calling it twice is harmless. Every other tool
+  asks for your approval before each call unless you set
+  `"needs_confirmation": False`.
 - **Strict MCP protocol**: this project uses a lightweight HTTP
   "discover + call" convention inspired by MCP for simplicity. If you need
   full protocol compliance (stdio/SSE transport, resources, prompts), swap
@@ -121,6 +123,10 @@ session id instead of round-tripping it from the client on every request.
 - `token.json` and `credentials.json` grant access to your real calendar and
   email - keep them out of version control (already covered by the
   `.gitignore` below) and never commit them.
-- `send_email` sends real email immediately with no confirmation step. If
-  you want a safety net, change it to create a Gmail draft
-  (`users().drafts().create`) instead of sending, and review before sending manually.
+- `send_email` sends real email, so the agent shows you the exact recipient,
+  subject and body and waits for your approval each time. This is enforced in
+  `agent.py`, not left to the model. Creating calendar events is not covered;
+  remove `"needs_confirmation": False` from `create_event` in `mcp_server.py`
+  to be asked about those too.
+- The approval step is part of the agent. Another program on your computer
+  that calls the tool server directly is not asked.

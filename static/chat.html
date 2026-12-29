@@ -130,6 +130,38 @@
     line-height: 1.6;
     white-space: pre-wrap;
   }
+  .approval {
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+  .approval dl { margin: 8px 0 12px; }
+  .approval dt {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .approval dd {
+    margin: 0 0 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .approval button {
+    display: inline-block;
+    width: auto;
+    margin-right: 8px;
+    padding: 7px 14px;
+    font: inherit;
+    font-weight: 500;
+  }
+  .approval button.decline {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .approval .outcome { color: var(--text-muted); }
   .thinking {
     display: flex;
     gap: 4px;
@@ -224,6 +256,8 @@
   const statusText = document.getElementById('statusText');
 
   let history = [];
+  let busy = false;
+  let closeApproval = null;  // set while a tool call is waiting for approval
 
   fetch('/health').then(r => r.json()).then(data => {
     statusText.textContent = `${data.tools.length} tools connected`;
@@ -277,41 +311,102 @@
       block.appendChild(chips);
     }
 
-    const textEl = document.createElement('div');
-    textEl.className = 'agent-text';
-    textEl.textContent = text;
-    block.appendChild(textEl);
+    if (text) {
+      const textEl = document.createElement('div');
+      textEl.className = 'agent-text';
+      textEl.textContent = text;
+      block.appendChild(textEl);
+    }
 
     row.appendChild(block);
     messagesEl.appendChild(row);
     scrollToEnd();
+    return block;
   }
 
-  async function sendMessage(message) {
+  function addApproval(pending, toolCallsUsed) {
+    const card = document.createElement('div');
+    card.className = 'approval';
+    const title = document.createElement('div');
+    title.textContent = `The agent wants to use ${pending.name}. Approve?`;
+    const fields = document.createElement('dl');
+    Object.entries(pending.arguments).forEach(([key, value]) => {
+      const dt = document.createElement('dt');
+      dt.textContent = key;
+      const dd = document.createElement('dd');
+      dd.textContent = typeof value === 'string' ? value : JSON.stringify(value);
+      fields.append(dt, dd);
+    });
+    const actions = document.createElement('div');
+    [['Approve', true], ['Decline', false]].forEach(([label, approved]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      if (!approved) button.className = 'decline';
+      button.addEventListener('click', () => answerApproval(pending, approved));
+      actions.appendChild(button);
+    });
+    card.append(title, fields, actions);
+    addAgentMessage('', toolCallsUsed).appendChild(card);
+    scrollToEnd();
+
+    closeApproval = outcome => {
+      actions.className = 'outcome';
+      actions.textContent = outcome;
+      closeApproval = null;
+    };
+  }
+
+  function answerApproval(pending, approved) {
+    if (busy || !closeApproval) return;
+    closeApproval(approved ? 'Approved' : 'Declined');
+    post('/chat/confirm', { history, tool_call_id: pending.id, approved }, () => {
+      if (!approved) return '';
+      // The request may have arrived before the connection failed, so record that
+      // the tool could have run instead of treating it as unused.
+      history = [...history, {
+        role: 'tool',
+        tool_call_id: pending.id,
+        content: JSON.stringify({ error: 'Connection lost after the user approved this. It may already have completed. Do not repeat it; tell the user to check.' }),
+      }];
+      return `\n${pending.name} may still have gone through, so check before trying again.`;
+    });
+  }
+
+  function sendMessage(message) {
+    if (closeApproval) closeApproval('Not approved');
     addUserMessage(message);
-    addThinking();
     input.value = '';
     input.style.height = 'auto';
+    post('/chat', { message, history });
+  }
+
+  // onFailure can return extra text to show after the error.
+  async function post(url, body, onFailure = () => '') {
+    busy = true;
+    addThinking();
     form.querySelector('button').disabled = true;
 
     try {
-      const resp = await fetch('/chat', {
+      const resp = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, history }),
+        body: JSON.stringify(body),
       });
       const data = await resp.json();
       removeThinking();
       if (!resp.ok) {
-        addAgentMessage(`Something went wrong: ${data.detail || resp.statusText}`, []);
+        addAgentMessage(`Something went wrong: ${data.detail || resp.statusText}${onFailure()}`, []);
       } else {
         history = data.history;
-        addAgentMessage(data.reply, data.tool_calls_used);
+        if (data.pending) addApproval(data.pending, data.tool_calls_used);
+        else addAgentMessage(data.reply, data.tool_calls_used);
       }
     } catch (err) {
       removeThinking();
-      addAgentMessage(`Couldn't reach the agent server: ${err.message}`, []);
+      addAgentMessage(`Couldn't reach the agent server: ${err.message}${onFailure()}`, []);
     } finally {
+      busy = false;
       form.querySelector('button').disabled = false;
       input.focus();
     }
@@ -320,7 +415,7 @@
   form.addEventListener('submit', e => {
     e.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || busy) return;
     sendMessage(text);
   });
 
