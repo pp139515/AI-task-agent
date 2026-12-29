@@ -85,8 +85,14 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
             "type": "object",
             "properties": {
                 "summary": {"type": "string"},
-                "start_iso": {"type": "string", "description": "ISO 8601 datetime, e.g. 2026-07-21T15:00:00-07:00"},
-                "end_iso": {"type": "string"},
+                "start_iso": {
+                    "type": "string",
+                    "description": (
+                        "ISO 8601 date and time in the user's local time, without a UTC offset, e.g. "
+                        "2026-07-21T15:00:00. Add an offset only if the user names another time zone."
+                    ),
+                },
+                "end_iso": {"type": "string", "description": "Same format as start_iso."},
                 "description": {"type": "string", "default": ""},
                 "attendees": {"type": "array", "items": {"type": "string"}, "default": []},
             },

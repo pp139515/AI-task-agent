@@ -12,6 +12,7 @@ summary") automatically.
 Tools that need the user's approval, like send_email, pause the loop until the
 user answers. See run() and resume().
 """
+import datetime
 import json
 
 import requests
@@ -115,7 +116,7 @@ class Agent:
         Show it to the user and pass their answer to resume(). Calling run()
         again instead leaves the tool unused.
         """
-        messages = history[:] if history else [{"role": "system", "content": self.system_prompt}]
+        messages = history[:] if history else []
         for call in self._unanswered_calls(messages):
             messages.append(self._tool_message(
                 call["id"], {"error": "Not run: the user sent a new message instead of approving this."}
@@ -131,6 +132,17 @@ class Agent:
         if tool_call_id not in {call["id"] for call in self._unanswered_calls(history)}:
             raise ValueError("That request is not waiting for approval.")
         return self._loop(history[:], decision=(tool_call_id, approved))
+
+    def _system_message(self) -> dict:
+        """Built for every request, because the web app can stay running for days."""
+        now = datetime.datetime.now().astimezone()
+        return {
+            "role": "system",
+            "content": (
+                f"{self.system_prompt}\n\nThe user's local date and time is "
+                f"{now:%A, %Y-%m-%d %H:%M} (UTC offset {now:%z}). Work out dates like 'tomorrow' from this."
+            ),
+        }
 
     @staticmethod
     def _unanswered_calls(messages: list[dict]) -> list[dict]:
@@ -181,7 +193,7 @@ class Agent:
             try:
                 completion = self.client.chat.completions.create(
                     model=config.OPENAI_MODEL,
-                    messages=messages,
+                    messages=[self._system_message(), *messages],
                     tools=self.tools_schema,
                 )
             except OpenAIError as e:
