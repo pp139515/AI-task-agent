@@ -7,8 +7,8 @@ over HTTP the same way main.py's CLI does, it just adds a browser front end
 on top.
 
 Run:
-    uvicorn mcp_server:app --reload            # terminal 1 - tool server
-    uvicorn web_app:app --reload --port 8001   # terminal 2 - web UI
+    uvicorn mcp_server:app            # terminal 1 - tool server
+    uvicorn web_app:app --port 8001   # terminal 2 - web UI
 Then open http://localhost:8001
 """
 import threading
@@ -61,7 +61,7 @@ class ConfirmRequest(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (STATIC_DIR / "chat.html").read_text()
+    return (STATIC_DIR / "chat.html").read_text(encoding="utf-8")
 
 
 @app.post("/chat", dependencies=[Depends(security.require_json)])

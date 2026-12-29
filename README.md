@@ -41,11 +41,24 @@ automatically, because a call that timed out may still have gone through.
 
 ## Setup
 
+You need Python 3.12 or 3.13. The pinned packages don't install on newer versions.
+
 1. **Install dependencies**
    ```bash
    pip install -r requirements.txt
    playwright install chromium
    ```
+   If your main Python is newer, install 3.13 next to it and give this project
+   its own environment. On Windows:
+   ```powershell
+   winget install Python.Python.3.13
+   # open a new PowerShell window in the project folder, then:
+   py -3.13 -m venv .venv
+   .venv\Scripts\python -m pip install -r requirements.txt
+   .venv\Scripts\python -m playwright install chromium
+   ```
+   Below, use `.venv\Scripts\python` instead of `python`, and
+   `.venv\Scripts\python -m uvicorn` instead of `uvicorn`.
 
 2. **Configure environment**
    ```bash
@@ -98,8 +111,11 @@ can take a minute or more.
 
 Start the tool server (terminal 1):
 ```bash
-uvicorn mcp_server:app --reload
+uvicorn mcp_server:app
 ```
+
+While developing, you can add `--reload` to restart it when the code changes. Don't
+do that on Windows: it stops the web browsing and search tools from working.
 
 Then, in a second terminal, either interface works against it:
 
@@ -110,7 +126,7 @@ python main.py
 
 **Web UI:**
 ```bash
-uvicorn web_app:app --reload --port 8001
+uvicorn web_app:app --port 8001
 ```
 Open http://localhost:8001 - a chat page where each agent reply shows which
 tools it called (e.g. `get_weather`, `send_email`) as small chips above the
