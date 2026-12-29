@@ -131,7 +131,9 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-They don't cover the approval card's JavaScript in `static/chat.html`.
+GitHub also runs them on every pull request and on every push to `main`
+(see `.github/workflows/tests.yml`). They don't cover the approval card's
+JavaScript in `static/chat.html`.
 
 ## Security notes
 
