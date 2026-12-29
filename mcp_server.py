@@ -37,10 +37,18 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     "get_weather": {
         "fn": weather.get_weather,
         "read_only": True,
-        "description": "Get current weather and today's forecast for a location.",
+        "description": "Get the current weather and a 7-day forecast, starting today, for a location.",
         "parameters": {
             "type": "object",
-            "properties": {"location": {"type": "string", "description": "City name, e.g. 'Long Beach, CA'"}},
+            "properties": {
+                "location": {
+                    "type": "string",
+                    "description": (
+                        "City name, optionally followed by the full state or country name, "
+                        "e.g. 'Long Beach, California' or 'Paris, France'."
+                    ),
+                }
+            },
             "required": ["location"],
         },
     },

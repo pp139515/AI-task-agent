@@ -259,12 +259,24 @@
   let busy = false;
   let closeApproval = null;  // set while a tool call is waiting for approval
 
-  fetch('/health').then(r => r.json()).then(data => {
-    statusText.textContent = `${data.tools.length} tools connected`;
-  }).catch(() => {
-    statusText.textContent = 'tool server unreachable';
+  // Keeps trying until connected, so the servers can be started in any order.
+  async function checkHealth() {
+    let problem = 'agent server unreachable';
+    try {
+      const resp = await fetch('/health');
+      const data = await resp.json();
+      if (resp.ok) {
+        statusText.textContent = `${data.tools.length} tools connected`;
+        statusDot.style.background = '';
+        return;
+      }
+      problem = data.detail || problem;
+    } catch (err) { /* keep the default message */ }
+    statusText.textContent = problem;
     statusDot.style.background = 'var(--error)';
-  });
+    setTimeout(checkHealth, 5000);
+  }
+  checkHealth();
 
   function scrollToEnd() {
     messagesEl.scrollTop = messagesEl.scrollHeight;

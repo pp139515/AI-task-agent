@@ -60,6 +60,8 @@ automatically, because a call that timed out may still have gone through.
      place it in the project root.
    - The first time you use a calendar/email tool, a browser window will open
      for you to grant consent; after that a `token.json` is cached locally.
+     If that sign-in later expires or is revoked, the window opens again. Finish
+     signing in, then repeat your request if the agent stopped waiting.
    - Skip this step if you only want the weather/browser tools - just don't
      call the calendar/email tools.
 
