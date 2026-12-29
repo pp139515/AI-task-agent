@@ -1,6 +1,6 @@
 """CLI chat loop for the personal task automation agent.
 
-Run the MCP tool server first (uvicorn mcp_server:app --reload), then run this.
+Run the MCP tool server first (uvicorn mcp_server:app), then run this.
 """
 from agent import Agent
 

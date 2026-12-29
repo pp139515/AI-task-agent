@@ -205,6 +205,11 @@ def test_web_app_sends_only_what_was_approved(web, model, sent, approved, expect
     assert (result["reply"], result["pending"]) == ("Done.", None)
 
 
+def test_chat_page_text_is_not_garbled(web):
+    """Windows reads files as something other than UTF-8 unless told otherwise."""
+    assert "Type a task…" in web.get("/").text
+
+
 def test_web_app_rejects_approval_when_nothing_is_waiting(web, sent):
     answer = {"history": [], "tool_call_id": "made-up", "approved": True}
 
