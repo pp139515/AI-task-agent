@@ -92,6 +92,10 @@ check my calendar for tomorrow and email me a summary at me@example.com
 look up the top news story about AI agents and summarize it
 ```
 
+Dates and times use the clock and time zone of the computer running the
+servers. If that isn't yours (in a container, for example), set the `TZ`
+environment variable for both, e.g. `TZ=America/Los_Angeles`.
+
 Conversation history in the web UI lives in the browser tab's memory - it
 resets on page refresh. If you want it to persist across reloads, the
 simplest addition is to keep `history` in a server-side dict keyed by a
