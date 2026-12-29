@@ -44,7 +44,10 @@ def search_web(query: str, num_results: int = 5) -> dict:
                 "a.result__a",
                 "els => els.map(e => ({title: e.innerText, url: e.href}))",
             )
+            found_nothing = page.locator(".no-results").count() > 0
             browser.close()
+        if not links and not found_nothing:
+            return {"error": "DuckDuckGo did not return search results. It may be blocking automated searches."}
         return {"query": query, "results": links[:num_results]}
     except Exception as e:
         return {"error": f"Search failed: {e}"}

@@ -52,6 +52,8 @@ automatically, because a call that timed out may still have gone through.
    cp .env.example .env
    # then edit .env and add your OPENAI_API_KEY
    ```
+   OpenAI charges for each request. To use the agent for free, see
+   [Running it for free](#running-it-for-free).
 
 3. **Google OAuth (for calendar + email tools)**
    - Go to the [Google Cloud Console](https://console.cloud.google.com/), create a project.
@@ -64,6 +66,33 @@ automatically, because a call that timed out may still have gone through.
      signing in, then repeat your request if the agent stopped waiting.
    - Skip this step if you only want the weather/browser tools - just don't
      call the calendar/email tools.
+
+## Running it for free
+
+[Ollama](https://ollama.com/download) runs the model on your own computer, so
+there is no API key and no charge. Install it, then download a model that
+supports tools (about 4.7 GB; 16 GB of memory recommended):
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+Put this in `.env` in place of the other `OPENAI_` lines. The key can be any
+text, but it can't be empty:
+
+```
+OPENAI_BASE_URL=http://localhost:11434/v1
+OPENAI_API_KEY=ollama
+OPENAI_MODEL=qwen2.5:7b
+```
+
+Set Ollama's context length to at least 16k, in its settings or with
+`OLLAMA_CONTEXT_LENGTH=16384`. A smaller one can make the model forget parts of
+long requests and web pages.
+
+Small models make more mistakes than `gpt-4o`, so read each email before you
+approve it and check the events it creates. Without a graphics card, a request
+can take a minute or more.
 
 ## Running it
 
@@ -123,8 +152,9 @@ session id instead of round-tripping it from the client on every request.
 
 ## Tests
 
-The tests check that no email is sent without your approval. They use a fake
-model and a fake `send_email`, so they need no accounts and send nothing.
+The tests check that no email is sent without your approval, and that weather
+and search report problems correctly. They use a fake model and fake services,
+so they need no accounts and send nothing.
 
 ```bash
 pip install -r requirements-dev.txt
