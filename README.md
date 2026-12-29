@@ -121,6 +121,18 @@ session id instead of round-tripping it from the client on every request.
   in `_discover_tools`'s caller and `run()` - swap in another provider's
   function-calling API there.
 
+## Tests
+
+The tests check that no email is sent without your approval. They use a fake
+model and a fake `send_email`, so they need no accounts and send nothing.
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+They don't cover the approval card's JavaScript in `static/chat.html`.
+
 ## Security notes
 
 - Both servers only accept JSON requests addressed to a host name in
