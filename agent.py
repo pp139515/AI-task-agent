@@ -42,6 +42,7 @@ class Agent:
         resp = requests.get(f"{self.mcp_url}/tools", timeout=10)
         resp.raise_for_status()
         tools = resp.json()["tools"]
+        self.read_only_tools = {t["name"] for t in tools if t.get("read_only")}
         return [
             {
                 "type": "function",
@@ -54,13 +55,29 @@ class Agent:
             for t in tools
         ]
 
+    def _call_tool(self, name: str, arguments: dict) -> dict:
+        if name in self.read_only_tools:
+            return self._call_with_retries(name, arguments)
+        # Tools with side effects run once: a call that timed out may still have
+        # sent the email or created the event, so repeating it could duplicate it.
+        try:
+            return self._call_once(name, arguments)
+        except ToolCallError as e:
+            raise ToolCallError(
+                f"{e}. The action may already have completed. Do not call this tool again "
+                "for it; tell the user to check whether it went through."
+            )
+
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=8),
         retry=retry_if_exception_type(ToolCallError),
         reraise=True,
     )
-    def _call_tool(self, name: str, arguments: dict) -> dict:
+    def _call_with_retries(self, name: str, arguments: dict) -> dict:
+        return self._call_once(name, arguments)
+
+    def _call_once(self, name: str, arguments: dict) -> dict:
         try:
             resp = requests.post(f"{self.mcp_url}/tools/{name}/call", json={"arguments": arguments}, timeout=30)
             resp.raise_for_status()
@@ -69,8 +86,8 @@ class Agent:
             raise ToolCallError(f"Network error calling '{name}': {e}")
 
         if "error" in payload:
-            # Transient-looking failures get retried by tenacity; anything else is returned
-            # to the model as-is so it can decide how to react.
+            # Transient-looking failures are raised so read-only tools get retried; anything
+            # else is returned to the model as-is so it can decide how to react.
             if "Network error" in payload["error"] or "timed out" in payload["error"].lower():
                 raise ToolCallError(payload["error"])
             return payload

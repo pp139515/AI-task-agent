@@ -13,13 +13,15 @@ Then open http://localhost:8001
 """
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+import security
 from agent import Agent
 
 app = FastAPI(title="Personal Task Agent - Web UI")
+security.restrict_hosts(app)
 agent = Agent()  # discovers tools from the MCP server once, at startup
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -35,7 +37,7 @@ def index():
     return (STATIC_DIR / "chat.html").read_text()
 
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(security.require_json)])
 def chat(req: ChatRequest):
     reply, history, tool_calls_used = agent.run(req.message, req.history or None)
     return {"reply": reply, "history": history, "tool_calls_used": tool_calls_used}

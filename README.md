@@ -35,7 +35,9 @@ Errors from a tool (bad arguments, network failure, expired auth) are
 returned as structured JSON so the model can see what went wrong and either
 retry with corrected arguments or explain the problem to you. Network-level
 failures are additionally retried automatically with exponential backoff
-(see `tenacity` usage in `agent.py`).
+(see `tenacity` usage in `agent.py`), but only for tools marked `read_only`.
+Tools that change something, like `send_email`, are never retried
+automatically, because a call that timed out may still have gone through.
 
 ## Setup
 
@@ -99,7 +101,8 @@ session id instead of round-tripping it from the client on every request.
 
 - **New tool**: write a function in `tools/`, register it in
   `TOOL_REGISTRY` in `mcp_server.py` with a JSON-schema description of its
-  arguments. The agent picks it up automatically on next startup.
+  arguments. The agent picks it up automatically on next startup. Add
+  `"read_only": True` only if calling it twice is harmless.
 - **Strict MCP protocol**: this project uses a lightweight HTTP
   "discover + call" convention inspired by MCP for simplicity. If you need
   full protocol compliance (stdio/SSE transport, resources, prompts), swap
@@ -112,6 +115,9 @@ session id instead of round-tripping it from the client on every request.
 
 ## Security notes
 
+- Both servers only accept JSON requests addressed to a host name in
+  `ALLOWED_HOSTS`, so websites open in your browser can't call them. There is
+  no login, so don't expose either port to a network.
 - `token.json` and `credentials.json` grant access to your real calendar and
   email - keep them out of version control (already covered by the
   `.gitignore` below) and never commit them.

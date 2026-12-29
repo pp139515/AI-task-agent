@@ -1,5 +1,7 @@
 """Browser automation tool - uses Playwright (headless Chromium) so it can
 render JS-heavy pages, not just static HTML."""
+from urllib.parse import urlencode
+
 from playwright.sync_api import sync_playwright
 
 MAX_CHARS = 4000
@@ -37,7 +39,7 @@ def search_web(query: str, num_results: int = 5) -> dict:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page()
-            page.goto(f"https://duckduckgo.com/html/?q={query}", wait_until="networkidle", timeout=20000)
+            page.goto(f"https://duckduckgo.com/html/?{urlencode({'q': query})}", wait_until="networkidle", timeout=20000)
             links = page.eval_on_selector_all(
                 "a.result__a",
                 "els => els.map(e => ({title: e.innerText, url: e.href}))",

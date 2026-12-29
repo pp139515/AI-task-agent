@@ -13,12 +13,14 @@ SDK's stdio/SSE server if you need strict protocol compliance.
 import traceback
 from typing import Any, Callable
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
+import security
 from tools import weather, browser, calendar_tool, email_tool
 
 app = FastAPI(title="Personal Task Automation - MCP Tool Server")
+security.restrict_hosts(app)
 
 
 class ToolCallRequest(BaseModel):
@@ -26,10 +28,13 @@ class ToolCallRequest(BaseModel):
 
 
 # --- Tool registry ---------------------------------------------------------
-# Each entry: name -> (callable, JSON schema for arguments, description)
+# Each entry: name -> callable, description, JSON schema for arguments.
+# "read_only": True marks tools the agent may safely retry. Leave it out for
+# anything with side effects, so a slow call is never repeated.
 TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     "get_weather": {
         "fn": weather.get_weather,
+        "read_only": True,
         "description": "Get current weather and today's forecast for a location.",
         "parameters": {
             "type": "object",
@@ -39,6 +44,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "browse_page": {
         "fn": browser.browse_page,
+        "read_only": True,
         "description": "Open a URL in a real browser and return its title and visible text.",
         "parameters": {
             "type": "object",
@@ -48,6 +54,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "search_web": {
         "fn": browser.search_web,
+        "read_only": True,
         "description": "Search the web and return a list of result titles + URLs.",
         "parameters": {
             "type": "object",
@@ -60,6 +67,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "list_upcoming_events": {
         "fn": calendar_tool.list_upcoming_events,
+        "read_only": True,
         "description": "List the user's upcoming Google Calendar events.",
         "parameters": {
             "type": "object",
@@ -84,6 +92,7 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "list_recent_emails": {
         "fn": email_tool.list_recent_emails,
+        "read_only": True,
         "description": "List recent Gmail messages, defaults to unread.",
         "parameters": {
             "type": "object",
@@ -114,13 +123,18 @@ TOOL_REGISTRY: dict[str, dict[str, Any]] = {
 def list_tools():
     return {
         "tools": [
-            {"name": name, "description": t["description"], "parameters": t["parameters"]}
+            {
+                "name": name,
+                "description": t["description"],
+                "parameters": t["parameters"],
+                "read_only": t.get("read_only", False),
+            }
             for name, t in TOOL_REGISTRY.items()
         ]
     }
 
 
-@app.post("/tools/{name}/call")
+@app.post("/tools/{name}/call", dependencies=[Depends(security.require_json)])
 def call_tool(name: str, req: ToolCallRequest):
     if name not in TOOL_REGISTRY:
         return {"error": f"Unknown tool '{name}'."}
@@ -128,6 +142,8 @@ def call_tool(name: str, req: ToolCallRequest):
     fn: Callable = TOOL_REGISTRY[name]["fn"]
     try:
         result = fn(**req.arguments)
+        if isinstance(result, dict) and "error" in result:
+            return result
         return {"result": result}
     except TypeError as e:
         return {"error": f"Bad arguments for '{name}': {e}"}
